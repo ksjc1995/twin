@@ -1,0 +1,4 @@
+# Twin's website on Cloudflare Pages. Steps: website/README.md
+name = "twinformac"
+pages_build_output_dir = "../build/website"
+compatibility_date = "2026-07-21"

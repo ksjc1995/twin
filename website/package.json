@@ -1,0 +1,5 @@
+{
+  "name": "twin-website",
+  "private": true,
+  "devDependencies": { "playwright": "1.66.1", "wrangler": "4.172.1" }
+}

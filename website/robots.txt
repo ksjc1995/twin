@@ -1,0 +1,5 @@
+# Search engines and AI agents are welcome. A summary for agents: {{address}}/llms.txt
+User-agent: *
+Allow: /
+
+Sitemap: {{address}}/sitemap.xml

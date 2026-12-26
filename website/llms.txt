@@ -1,0 +1,21 @@
+# Twin
+
+> {{description}}
+
+- Twin is a menu bar app for macOS 14 or later, on Apple silicon and Intel. It is free. It has no account and no tracking.
+- It opens a second, third or later copy of a desktop app, a terminal command or a website. Each copy has its own login and data. The original app is not changed.
+- It cannot copy Apple's own apps, or WhatsApp and most other apps from the App Store.
+- Apple has not checked this version, so macOS warns at the first start. Ask the user before you install Twin or sign in to an account.
+
+## Docs
+
+- [Twin in Markdown]({{address}}/index.md): install, use, commands for scripts and agents, the list of tested apps, limits, where the data is
+- [Source code]({{source}}): Swift, how to build and test it
+
+## Download
+
+- [Twin.dmg]({{address}}/Twin.dmg): version {{version}}, {{size}}, SHA-256 `{{sha256}}`
+
+## Optional
+
+- [Launch film]({{address}}/film.mp4): 33 seconds, with music

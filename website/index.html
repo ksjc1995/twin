@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<link rel="canonical" href="{{address}}/">
+<link rel="alternate" type="text/markdown" href="/index.md">
+<link rel="describedby" href="/llms.txt">
+<meta property="og:site_name" content="Twin">
+<meta property="og:url" content="{{address}}/">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{description}}">
+<meta property="og:image" content="{{address}}/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Two logins. Side by side. Claude and Claude 2 next to each other on a Mac.">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#5247DC">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+<script type="application/ld+json">{{data}}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+
+<header class="menubar">
+  <nav aria-label="Page">
+    <a class="mark" href="#top"><span class="squares" aria-hidden="true"></span>Twin</a>
+    <a class="wide" href="#film">Film</a>
+    <a href="#apps">Apps</a>
+    <a href="#questions">Questions</a>
+    <a class="wide" href="{{source}}">GitHub</a>
+    <a class="get" href="Twin.dmg" download>Download</a>
+  </nav>
+</header>
+
+<main id="main">
+<section class="hero" id="top">
+  <div class="hero-text">
+    <h1>One Mac.<br>All your accounts.</h1>
+    <p>Twin opens a second copy of an app, with its own login. Work and home are side by side, and you never sign out again.</p>
+    <p class="actions">
+      <a class="button" href="Twin.dmg" download>Download for Mac</a>
+      <a class="plain" href="#film">Watch the film</a>
+    </p>
+    <p class="small">Version {{version}}, {{size}}. macOS 14 or later.</p>
+  </div>
+
+  <div class="try" aria-label="Try it: make a copy of an app">
+    <div class="desk" id="desk"></div>
+    <div class="list" id="list" role="group" aria-label="Twin's list"></div>
+    <div class="maker">
+      <label for="pick">Pick an app</label>
+      <select id="pick">
+        <option>Claude</option>
+        <option>ChatGPT</option>
+        <option>Slack</option>
+        <option>Figma</option>
+        <option>Notion</option>
+      </select>
+      <button class="button" id="copy" type="button">Make a copy</button>
+    </div>
+    <p class="hidden" id="said" role="status"></p>
+  </div>
+</section>
+
+<section class="film" id="film">
+  <h2><span>Sign&nbsp;out. Sign&nbsp;in. Sign&nbsp;out.</span> Or just open it twice.</h2>
+  <video controls preload="none" playsinline poster="film.jpg" width="1920" height="1080" aria-label="Twin launch film, 33 seconds, with music">
+    <source src="film.mp4" type="video/mp4">
+  </video>
+</section>
+
+<section class="keys" id="keys">
+  <div>
+    <h2>Switch with a key.</h2>
+    <p>Hold Control and Option, then press a number. It works from any app. Try 1, 2 or 3.</p>
+    <div class="caps">
+      <kbd>⌃</kbd><kbd>⌥</kbd>
+      <button type="button" data-window="1">1</button>
+      <button type="button" data-window="2">2</button>
+      <button type="button" data-window="3">3</button>
+    </div>
+  </div>
+  <div class="pile" id="pile"></div>
+</section>
+
+<section class="terminal" id="terminal">
+  <p class="line" aria-live="polite"><span class="prompt" aria-hidden="true">$ </span><span id="command">claude</span><b>-2</b></p>
+  <div class="tools" role="group" aria-label="Pick a command">
+    <button type="button" aria-pressed="true">claude</button>
+    <button type="button" aria-pressed="false">codex</button>
+    <button type="button" aria-pressed="false">gh</button>
+    <button type="button" aria-pressed="false">aws</button>
+    <button type="button" aria-pressed="false">npm</button>
+  </div>
+  <div class="words">
+    <h2>Terminal tools too.</h2>
+    <p>Add “-2” to a command and it has another login. Your shell, git and SSH setup come along.</p>
+  </div>
+</section>
+
+<section class="apps" id="apps">
+  <h2>Does it work with my app?</h2>
+  <label class="find">Type its name <input id="find" type="search" autocomplete="off" spellcheck="false" placeholder="Slack"></label>
+  <p id="found" role="status"></p>
+  {{support}}
+  <p class="note">“Tested” means that the copy opened next to the normal app, started with its own data and did not touch the data of the normal app. The tests do not sign in to an account.</p>
+</section>
+
+<section class="questions" id="questions">
+  <h2>Good to know</h2>
+  <dl>
+    <div><dt>Can I use two accounts of the same Mac app at once?</dt><dd>Yes. Twin makes a second copy of the app with its own login, and both stay open.</dd></div>
+    <div><dt>Can I use two Claude Code or Codex accounts?</dt><dd>Yes. Make a terminal copy, then type claude-2 or codex-2. Each one has its own login.</dd></div>
+    <div><dt>Do I stay signed in?</dt><dd>Yes. A copy starts signed out. Sign in once and it stays signed in.</dd></div>
+    <div><dt>Does Twin change my apps?</dt><dd>No. The original app stays as it is. Twin adds a small launcher to the Applications folder in your home.</dd></div>
+    <div><dt>Where is my data?</dt><dd>On your Mac, in a separate folder for each copy. Twin has no account and no tracking.</dd></div>
+    <div><dt>macOS does not open Twin. What now?</dt><dd>Apple has not checked this version. Open System Settings, go to Privacy &amp; Security and choose Open Anyway.</dd></div>
+    <div><dt>The sign-in link opens the wrong app.</dt><dd>Quit the normal app, sign in to the copy, then open both.</dd></div>
+    <div><dt>How do I remove Twin?</dt><dd>Delete your copies in the list, quit Twin and put it in the Trash.</dd></div>
+  </dl>
+</section>
+
+<section class="end">
+  <img src="icon.png" width="128" height="128" alt="">
+  <h2>Open it twice.</h2>
+  <a class="button" href="Twin.dmg" download>Download for Mac</a>
+</section>
+</main>
+
+<footer>
+  <p><a href="{{source}}">Source code on GitHub</a></p>
+  <p>Twin is not made by, or connected with, the companies named here. Their names belong to them. Check that the terms of a service allow more than one account.</p>
+</footer>
+</body>
+</html>
