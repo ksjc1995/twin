@@ -41,10 +41,6 @@ struct TerminalTool {
         NORMAL="$HOME"
         export HOME="$DATA/home"
         unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
-        mkdir -p "$HOME/.config" "$HOME/.local"
-        for ITEM in .ssh .gitconfig .config/git .zshenv .zprofile .zshrc .bash_profile .bashrc .profile \
-                    .local/bin .nvm .volta .bun .pyenv .rbenv .asdf .cargo .rustup; do
-          [ -e "$NORMAL/$ITEM" ] && [ ! -e "$HOME/$ITEM" ] && ln -s "$NORMAL/$ITEM" "$HOME/$ITEM"
-        done
-        """#
+
+        """# + CopyHome.shellSetup
 }

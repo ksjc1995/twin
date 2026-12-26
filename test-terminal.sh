@@ -1,7 +1,7 @@
 #!/bin/bash
 # E2E check for copies of terminal tools (Claude Code, Codex, any other command), made through Twin's own code.
 #   ./test-terminal.sh        # stand-in tools in a throwaway home. No windows.
-#   ./test-terminal.sh real   # the installed claude, codex and gh, in copies that are removed at the end. Signs in nowhere.
+#   ./test-terminal.sh real   # the installed claude, codex, gh, aws and others, in copies that are removed at the end. Signs in nowhere.
 # The list and its dialogs: ./test-tray.sh terminal
 #
 # Ways this can fail, each with a check below:
@@ -19,7 +19,7 @@
 set -uo pipefail
 cd "$(dirname "$0")" || exit 1
 PART="${1:-tools}"
-./build.sh >/dev/null 2>&1 || { echo "build failed"; exit 1; }
+[ -n "${SKIP_BUILD:-}" ] || ./build.sh >/dev/null 2>&1 || { echo "build failed"; exit 1; }
 TWIN="$PWD/build/Twin.app/Contents/MacOS/Twin"
 OUT="$PWD/build/terminal-test/$PART"; T="$OUT/home"
 rm -rf "${OUT:?}"; mkdir -p "$T"
@@ -42,30 +42,47 @@ finish() {
 
 if [ "$PART" = real ]; then
   # Twin writes to the throwaway home; the tools see the real one, as in a terminal.
-  make() { CFFIXED_USER_HOME="$T" "$TWIN" --make-terminal-copy "$@" 2>&1; }
+  # Prints the name of the new copy. The user can have copies already, so the number is not always 2.
+  make() { CFFIXED_USER_HOME="$T" "$TWIN" --make-terminal-copy "$@" 2>&1 | sed -n 's/^Command:  //p'; }
   limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
   unset CLAUDECODE CLAUDE_CODE_ENTRYPOINT
   before="$(cat ~/.claude/settings.json ~/.codex/config.toml ~/.codex/auth.json 2>/dev/null | shasum)"
   if command -v claude >/dev/null; then
     normal="$(limit 20 claude auth status 2>&1 | grep -c '"loggedIn": true')"
-    make claude > /dev/null
-    check "Claude Code copy starts signed out" 1 "$(limit 20 "$BIN/claude-2" auth status 2>&1 | grep -c '"loggedIn": false')"
-    check "Claude Code copy has the user's settings" "$([ -f ~/.claude/settings.json ] && echo yes)" "$([ -f "$ROOT/claude-2/data/claude-code/settings.json" ] && echo yes)"
+    copy="$(make claude)"
+    check "Claude Code copy starts signed out" 1 "$(limit 20 "$BIN/$copy" auth status 2>&1 | grep -c '"loggedIn": false')"
+    check "Claude Code copy has the user's settings" "$([ -f ~/.claude/settings.json ] && echo yes)" "$([ -f "$ROOT/$copy/data/claude-code/settings.json" ] && echo yes)"
     check "normal Claude Code keeps its login" "$normal" "$(limit 20 claude auth status 2>&1 | grep -c '"loggedIn": true')"
   fi
   if command -v codex >/dev/null; then
     normal="$(limit 20 codex login status 2>&1 | grep -c '^Logged in')"
-    make codex > /dev/null
-    check "Codex copy starts signed out" 1 "$(limit 20 "$BIN/codex-2" login status 2>&1 | grep -c 'Not logged in')"
-    check "Codex accepts the copied settings" 1 "$(limit 20 "$BIN/codex-2" features list 2>/dev/null | grep -c '^unified_exec ')"
+    copy="$(make codex)"
+    check "Codex copy starts signed out" 1 "$(limit 20 "$BIN/$copy" login status 2>&1 | grep -c 'Not logged in')"
+    check "Codex accepts the copied settings" 1 "$(limit 20 "$BIN/$copy" features list 2>/dev/null | grep -c '^unified_exec ')"
     check "normal Codex keeps its login" "$normal" "$(limit 20 codex login status 2>&1 | grep -c '^Logged in')"
   fi
   if command -v gh >/dev/null; then
     normal="$(limit 20 gh auth status 2>&1 | grep -c 'Logged in')"
-    make gh > /dev/null
-    check "gh copy starts signed out" 1 "$(limit 20 "$BIN/gh-2" auth status 2>&1 | grep -c 'not logged into any')"
+    copy="$(make gh)"
+    check "gh copy starts signed out" 1 "$(limit 20 "$BIN/$copy" auth status 2>&1 | grep -c 'not logged into any')"
     check "normal gh keeps its login" "$normal" "$(limit 20 gh auth status 2>&1 | grep -c 'Logged in')"
   fi
+  # Tools in a home folder of their own. Each status command works without a network and shows no secret.
+  signed_out() {  # tool, text that only a signed-out tool prints, arguments…
+    command -v "$1" >/dev/null || return 0
+    local copy said; copy="$(make "$1")"; said="$(limit 20 "$BIN/$copy" "${@:3}" 2>&1 </dev/null)"
+    check "$1 copy starts signed out" yes "$(grep -qE "$2" <<<"$said" && echo yes || echo no)"
+    check "normal $1 is not signed out by it" "$(cat "$OUT/normal-$1")" "$(limit 20 "$1" "${@:3}" 2>&1 </dev/null | shasum)"
+  }
+  normal_of() { command -v "$1" >/dev/null && limit 20 "$@" 2>&1 </dev/null | shasum > "$OUT/normal-$1"; }
+  unset AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY KUBECONFIG DOCKER_CONFIG
+  normal_of aws configure list; normal_of kubectl config get-contexts -o name; normal_of docker context ls -q
+  normal_of npm config get userconfig; normal_of opencode auth list
+  signed_out aws 'access_key .*<not set>' configure list
+  signed_out kubectl '^$' config get-contexts -o name
+  signed_out docker '^default$' context ls -q
+  signed_out npm '/npm-[0-9]+/data/home/' config get userconfig
+  signed_out opencode '(^|[^0-9])0 credentials' auth list
   check "normal settings and logins did not change" "$before" "$(cat ~/.claude/settings.json ~/.codex/config.toml ~/.codex/auth.json 2>/dev/null | shasum)"
   finish
 fi

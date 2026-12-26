@@ -9,3 +9,7 @@ launch-video/work/
 launch-video/proof/
 launch-video/*.mp4
 __pycache__/
+
+# website: installed or made by its README steps
+website/node_modules/
+website/.wrangler/

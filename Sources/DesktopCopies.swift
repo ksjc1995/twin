@@ -9,7 +9,7 @@ enum CopyMethod: String {
     case chromiumProfile
     /// Firefox and other Gecko apps: `-profile <folder> -no-remote`.
     case firefoxProfile
-    /// Other apps outside the sandbox: their own home folder for app data.
+    /// Other apps outside the sandbox: their own home folder.
     case separateHome
 
     /// One line for the user about how separate the copy is.
@@ -20,7 +20,7 @@ enum CopyMethod: String {
         case .firefoxProfile:
             return "Own Firefox profile: separate login and data."
         case .separateHome:
-            return "Own app data folder. Settings and Keychain logins stay shared with the normal app, so some apps stay signed in."
+            return "Own home folder, without your Keychain: macOS can show a Keychain window when you sign in. App settings stay shared."
         }
     }
 }
@@ -35,6 +35,11 @@ struct InstalledApp {
     let executable: URL
     let method: CopyMethod?
     let unsupportedReason: String
+    /// Electron apps can set their own data folder or restart without `--user-data-dir`. Browsers and code
+    /// editors, which have no app.asar, keep to it.
+    var isElectron: Bool { hasResource("app.asar") }
+    /// VS Code and the editors made from it.
+    var isCodeEditor: Bool { hasResource("app/product.json") }
 
     var icon: NSImage { NSWorkspace.shared.icon(forFile: url.path) }
 
@@ -47,26 +52,37 @@ struct InstalledApp {
         self.name = url.deletingPathExtension().lastPathComponent
         self.bundleID = bundleID
         self.executable = url.appendingPathComponent("Contents/MacOS/\(executableName)")
-        let (method, reason) = Self.copyMethod(url: url, bundleID: bundleID)
+        let (method, reason) = Self.copyMethod(url: url, bundleID: bundleID, executable: executable, info: info)
         self.method = method
         self.unsupportedReason = reason
     }
 
-    /// Apps in /Applications, /Applications/Utilities and ~/Applications, by name.
+    /// Apps in /Applications, in its folders (Utilities, Adobe…) and in ~/Applications, by name.
     static func all() -> [InstalledApp] {
-        let folders = ["/Applications", "/Applications/Utilities", DesktopCopies.launcherFolder.path]
-        return folders.flatMap { folder in
-            ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [])
+        let main = "/Applications"
+        let folders = items(in: main).filter { !$0.hasSuffix(".app") }.map { "\(main)/\($0)" }
+        return ([main] + folders + [DesktopCopies.launcherFolder.path]).flatMap { folder in
+            items(in: folder)
                 .filter { $0.hasSuffix(".app") }
                 .compactMap { InstalledApp(url: URL(fileURLWithPath: folder).appendingPathComponent($0)) }
         }
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    private static func copyMethod(url: URL, bundleID: String) -> (CopyMethod?, String) {
+    private func hasResource(_ path: String) -> Bool {
+        FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/Resources/\(path)").path)
+    }
+
+    private static func items(in folder: String) -> [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
+    }
+
+    private static func copyMethod(url: URL, bundleID: String, executable: URL, info: [String: Any]) -> (CopyMethod?, String) {
         if bundleID == Bundle.main.bundleIdentifier { return (nil, "This is Twin.") }
         if bundleID.hasPrefix("com.apple.") { return (nil, "Apple apps keep their data in system services.") }
         if isSandboxed(url) { return (nil, "App Store sandbox: macOS ties its data to the app itself.") }
+        if info["CrAppModeShortcutID"] != nil { return (nil, "This is a web app of your browser. Copy the browser.") }
+        if isScript(executable) { return (nil, "This is only a link to a web page or another app.") }
         if usesChromium(url) { return (.chromiumProfile, "") }
         if FileManager.default.fileExists(atPath: url.appendingPathComponent("Contents/MacOS/XUL").path) {
             return (.firefoxProfile, "")
@@ -82,6 +98,12 @@ struct InstalledApp {
               let signing = info as? [String: Any],
               let entitlements = signing[kSecCodeInfoEntitlementsDict as String] as? [String: Any] else { return false }
         return entitlements["com.apple.security.app-sandbox"] as? Bool == true
+    }
+
+    private static func isScript(_ executable: URL) -> Bool {
+        guard let file = try? FileHandle(forReadingFrom: executable) else { return false }
+        defer { try? file.close() }
+        return (try? file.read(upToCount: 2)) == Data("#!".utf8)
     }
 
     /// Electron apps and Chromium browsers ship a framework with Chromium's resource packs.
@@ -110,6 +132,17 @@ struct OriginalApp: Equatable {
     var id: String { url.path }
     var name: String { url.deletingPathExtension().lastPathComponent }
     var icon: NSImage { NSWorkspace.shared.icon(forFile: url.path) }
+
+    /// True for the command line of this app's main process, in the normal app or in a copy. Some apps (Discord)
+    /// run a newer version of themselves from a Library folder.
+    func isMainProcess(_ command: String) -> Bool {
+        if command == executable.path || command.hasPrefix(executable.path + " ") { return true }
+        guard command.hasPrefix(DesktopCopies.library.path + "/"),
+              let programs = command.range(of: ".app/Contents/MacOS/") else { return false }
+        let program = command[programs.upperBound...]
+        return command[..<programs.lowerBound].hasSuffix("/" + name)
+            && (program == executable.lastPathComponent || program.hasPrefix(executable.lastPathComponent + " "))
+    }
 }
 
 /// A launcher app in ~/Applications that runs an installed app with its own data.
@@ -179,8 +212,8 @@ final class DesktopCopies: NSObject {
     static let shared = DesktopCopies()
     static let bundlePrefix = "local.twin.clone."
     static let launcherFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
-    static let dataRoot = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/Twin Clones")
+    static let library = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library")
+    static let dataRoot = library.appendingPathComponent("Application Support/Twin Clones")
     private static let lsregister =
         "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
@@ -189,6 +222,9 @@ final class DesktopCopies: NSObject {
         // ChatGPT desktop: honours --user-data-dir only with this override; its login lives in CODEX_HOME.
         "com.openai.codex": #"export CODEX_ELECTRON_USER_DATA_PATH="$DATA/app" CODEX_HOME="$DATA/home""#,
         "com.anthropic.claudefordesktop": AccountFolders.claudeCode,
+        // Antigravity: ~/.gemini, and its login is in the Keychain.
+        "com.google.antigravity": CopyHome.ownHome,
+        "com.google.antigravity-ide": CopyHome.ownHome,
     ]
 
     private(set) var copies: [DesktopCopy] = []
@@ -214,21 +250,18 @@ final class DesktopCopies: NSObject {
         let found = Self.scanLaunchers()
         var pids: [String: pid_t] = [:]
         for copy in found {
-            // The main process: the original executable with this copy's folder in its arguments or
-            // environment ("ChatGPT 2/" must not match "ChatGPT 20/").
+            // The main process with this copy's folder in its path, arguments or environment
+            // ("ChatGPT 2/" must not match "ChatGPT 20/").
             let main = processes.first {
-                $0.command.hasPrefix(copy.originalExecutable.path + " ") && $0.command.contains(copy.dataFolder.path + "/")
+                copy.originalApp.isMainProcess($0.command) && $0.command.contains(copy.dataFolder.path + "/")
             }
             if let main { pids[copy.id] = main.pid }
         }
         let apps = Self.originals(of: found)
         var originalPIDs: [String: pid_t] = [:]
         for app in apps {
-            // A normal app: the original executable with nothing from a Twin copy folder.
-            let normal = processes.first {
-                ($0.command == app.executable.path || $0.command.hasPrefix(app.executable.path + " "))
-                    && !$0.command.contains(Self.dataRoot.path)
-            }
+            // The normal app has nothing from a Twin copy folder.
+            let normal = processes.first { app.isMainProcess($0.command) && !$0.command.contains(Self.dataRoot.path) }
             if let normal { originalPIDs[app.id] = normal.pid }
         }
         guard found != copies || apps != originals || pids != runningPIDs || originalPIDs != self.originalPIDs else { return }
@@ -453,19 +486,22 @@ final class DesktopCopies: NSObject {
     }
 
     private static func launchScript(app: InstalledApp, method: CopyMethod, dataFolder: URL) -> String {
+        // Twin finds a running copy by its folder, in the arguments or in the environment.
         let start: String
         switch method {
         case .chromiumProfile:
-            start = (accountSetup[app.bundleID].map { $0 + "\n" } ?? "") + #"exec "$EXECUTABLE" --user-data-dir="$DATA/app""#
+            var setup = accountSetup[app.bundleID] ?? (app.isElectron ? CopyHome.ownLibrary : "")
+            var switches = #"--user-data-dir="$DATA/app""#
+            if app.isCodeEditor {
+                // The editor's copies use the same extensions. Copilot and the state for all windows are the copy's own.
+                setup += "\n" + #"export COPILOT_HOME="$DATA/copilot""#
+                switches += #" --shared-data-dir="$DATA/shared""#
+            }
+            start = setup + "\n" + #"exec "$EXECUTABLE" "# + switches
         case .firefoxProfile:
             start = #"exec "$EXECUTABLE" -no-remote -profile "$DATA/app""#
         case .separateHome:
-            // CFFIXED_USER_HOME moves Cocoa's home folder; Twin also finds the copy by this variable.
-            start = """
-            mkdir -p "$DATA/home/Library/Application Support" "$DATA/home/Library/Caches" "$DATA/home/Library/Preferences"
-            export CFFIXED_USER_HOME="$DATA/home" HOME="$DATA/home"
-            exec "$EXECUTABLE"
-            """
+            start = CopyHome.ownHome + "\n" + #"exec "$EXECUTABLE""#
         }
         return """
         #!/bin/sh

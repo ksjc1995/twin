@@ -9,6 +9,8 @@
 #   4. Opening a copy stops or restarts an app that already runs.
 #   5. The normal app's row in Twin brings a copy forward and does not start the normal app.
 #   6. A copy made by an older Twin keeps the launcher that starts the normal app first.
+#   7. An app runs a newer version of itself from a Library folder (Discord). Twin does not see that it runs,
+#      and starts it again.
 # Artifact: build/open-test/report.json (exit code 0 = pass).
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -98,6 +100,27 @@ CURRENT="$(cat "$LAUNCH")"
 UPDATED="$(twin --update-launchers 2>&1)"
 record "Twin updates an older launcher" "$([ "$(cat "$LAUNCH")" = "$CURRENT" ] && echo true || echo false)" "$UPDATED"
 opens_only "an updated copy opens alone" "$FIXTURE 3" open "$APPS/$FIXTURE 3.app"
+
+# Discord downloads itself into its Library folder and runs from there.
+quit_all
+own_version() {  # home folder of the running app → starts the version in its Library folder
+  local VERSION="$1/Library/Application Support/$FIXTURE/app-2"
+  mkdir -p "$VERSION"; cp -R "$APP" "$VERSION/"; : > "$VERSION/starts.txt"
+  "$VERSION/$FIXTURE.app/Contents/MacOS/$FIXTURE" >/dev/null 2>&1 &
+  OWN_PIDS+=" $!"; sleep 1
+}
+OWN_PIDS=""
+CFFIXED_USER_HOME="$TEST_HOME/Library/Application Support/Twin Clones/$FIXTURE 2/home" \
+  own_version "$TEST_HOME/Library/Application Support/Twin Clones/$FIXTURE 2/home"
+SEEN="$(twin --rename-copy "$FIXTURE 2" "$FIXTURE Two" 2>&1)"
+record "Twin sees a copy that runs its own newer version" "$(grep -q '^Running:  true' <<<"$SEEN" && echo true || echo false)" "$SEEN"
+SEEN="$(twin --rename-copy "$FIXTURE 3" "$FIXTURE Three" 2>&1)"
+record "another copy is not seen as running" "$(grep -q '^Running:  false' <<<"$SEEN" && echo true || echo false)" "$SEEN"
+own_version "$TEST_HOME"
+: > "$STARTS"
+twin --open-original "$APP" >/dev/null 2>&1; sleep 2
+record "Twin does not start a normal app that runs its own newer version" "$([ ! -s "$STARTS" ] && echo true || echo false)" "started: $(tr '\n' '|' < "$STARTS")"
+kill $OWN_PIDS 2>/dev/null
 
 printf '{\n  "pass": %s,\n  "date": "%s",\n  "checks": [%s\n  ]\n}\n' "$ALL_PASS" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$CHECKS" > "$OUT/report.json"
 cat "$OUT/report.json"

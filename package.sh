@@ -1,8 +1,8 @@
 #!/bin/bash
-# Builds Twin and packs it into build/Twin.dmg (drag Twin into Applications).
+# Builds Twin for Apple silicon and Intel and packs it into build/Twin.dmg (drag Twin into Applications).
 set -euo pipefail
 cd "$(dirname "$0")"
-./build.sh
+TWIN_ARCHS="arm64 x86_64" ./build.sh
 STAGE=build/dmg
 rm -rf "$STAGE" build/Twin.dmg
 mkdir -p "$STAGE"
