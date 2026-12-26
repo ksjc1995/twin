@@ -147,7 +147,7 @@ final class WebBehavior: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloa
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
         let alert = NSAlert()
         alert.messageText = message
-        alert.runModal()
+        Dialog.run(alert)
         completionHandler()
     }
 

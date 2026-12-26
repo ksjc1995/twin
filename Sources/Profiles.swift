@@ -58,6 +58,12 @@ final class ProfileStore {
         commit()
     }
 
+    /// Moves a profile before another one, or to the end.
+    func move(_ id: UUID, before next: UUID?) {
+        profiles = profiles.map(\.id).moving(id, before: next).compactMap(profile)
+        commit()
+    }
+
     /// Removes the profile, then deletes its login and site data.
     func remove(_ id: UUID) {
         profiles.removeAll { $0.id == id }
@@ -103,7 +109,7 @@ enum ProfileForm {
         alert.layout()
         alert.window.initialFirstResponder = nameField
 
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        guard Dialog.run(alert) == .alertFirstButtonReturn else { return nil }
         guard let homeURL = Profile.normalizedURL(urlBox.stringValue) else { NSSound.beep(); return nil }
         let trimmedName = nameField.stringValue.trimmingCharacters(in: .whitespaces)
         return (trimmedName.isEmpty ? (URL(string: homeURL)?.host ?? homeURL) : trimmedName, homeURL)

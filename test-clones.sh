@@ -2,9 +2,9 @@
 # E2E check for desktop copies, made through Twin's own code (`Twin --make-copy`).
 #   ./test-clones.sh                      # ChatGPT, Claude, VLC, and Keynote (must be refused)
 #   ./test-clones.sh /Applications/X.app '!/Applications/Y.app'   # '!' = Twin must refuse to copy it
-# For each app: make copy 2, open it, check that it runs next to the normal app with its own data
-# and environment, save a screenshot of its window, check that Twin opens the normal app while the
-# copy runs (`Twin --open-original`), then quit only what the test started.
+# For each app: make copy 2, open it, check that it runs with its own data and environment and that the
+# normal app does not start with it, save a screenshot of its window, check that Twin opens the normal app
+# while the copy runs (`Twin --open-original`), then quit only what the test started.
 # Artifacts: build/clone-test/report.json and build/clone-test/<name>.png (exit code 0 = pass).
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -59,7 +59,7 @@ for ARG in "$@"; do
   [ $CODE -eq 0 ] || continue
   LAUNCHER="$(echo "$MADE" | sed -n 's/^Launcher: //p')"
   SCRIPT="$LAUNCHER/Contents/MacOS/launch"
-  eval "$(grep -E '^(ORIGINAL|EXECUTABLE|DATA)=' "$SCRIPT")"
+  eval "$(grep -E '^(EXECUTABLE|DATA)=' "$SCRIPT")"
   ORIGINAL_BEFORE="$(original_pid "$EXECUTABLE")"
   CLONE_BEFORE="$(copy_pid "$EXECUTABLE" "$DATA")"
 
@@ -71,7 +71,7 @@ for ARG in "$@"; do
   [ -n "$CLONE_BEFORE" ] || sleep 10
 
   ORIGINAL_NOW="$(original_pid "$EXECUTABLE")"
-  record "normal app runs as a separate process" "$([ -n "$ORIGINAL_NOW" ] && [ "$ORIGINAL_NOW" != "$CLONE_PID" ] && echo true || echo false)" "normal pid ${ORIGINAL_NOW:-none}, copy pid $CLONE_PID"
+  record "opening the copy does not start or stop the normal app" "$([ "$ORIGINAL_NOW" = "$ORIGINAL_BEFORE" ] && echo true || echo false)" "normal pid ${ORIGINAL_BEFORE:-none} then ${ORIGINAL_NOW:-none}"
   # Anything the app made in the copy folder, beyond the folders the launcher makes itself.
   MADE_BY_APP="$(find "$DATA" -mindepth 1 2>/dev/null | grep -vxF -e "$DATA/app" -e "$DATA/home" -e "$DATA/home/Library" \
     -e "$DATA/home/Library/Application Support" -e "$DATA/home/Library/Caches" -e "$DATA/home/Library/Preferences" | wc -l | tr -d ' ')"
@@ -91,17 +91,14 @@ for ARG in "$@"; do
     record "copy window screenshot" false "no window"
   fi
 
-  # The normal app's sidebar row (Twin --open-original). A plain open would bring the copy forward.
+  # The normal app's row (Twin --open-original). A plain open would bring the copy forward.
   if [ -n "$ORIGINAL_BEFORE" ]; then
     # The user's normal app runs: Twin brings it forward and starts no second one.
     OPENED="$("$TWIN" --open-original "$APP" 2>&1)"; CODE=$?
     AFTER="$(original_pid "$EXECUTABLE")"
     record "Twin shows the running normal app" "$([ $CODE -eq 0 ] && [ "$AFTER" = "$ORIGINAL_BEFORE" ] && echo true || echo false)" \
       "exit $CODE, normal pid $ORIGINAL_BEFORE then ${AFTER:-none}. $(echo "$OPENED" | tr '\n"' " '")"
-  elif [ -n "$ORIGINAL_NOW" ]; then
-    # The test started the normal app: quit it so that only the copy runs, then Twin opens it.
-    kill "$ORIGINAL_NOW" 2>/dev/null
-    for _ in $(seq 1 20); do [ -z "$(original_pid "$EXECUTABLE")" ] && break; sleep 0.5; done
+  else
     OPENED="$("$TWIN" --open-original "$APP" 2>&1)"; CODE=$?
     ORIGINAL_NOW="$(original_pid "$EXECUTABLE")"
     record "Twin opens the normal app while only the copy runs" \

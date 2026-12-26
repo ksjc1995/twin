@@ -121,7 +121,8 @@ struct DesktopCopy: Equatable {
     let dataFolder: URL
     let method: CopyMethod
 
-    var id: String { launcher.path }
+    /// The data folder, not the launcher: a rename moves the launcher.
+    var id: String { dataFolder.path }
     var originalApp: OriginalApp { OriginalApp(url: original, executable: originalExecutable) }
     var originalName: String { originalApp.name }
     var icon: NSImage { originalApp.icon }
@@ -158,16 +159,20 @@ extension Notification.Name {
 enum CopyError: LocalizedError {
     case unsupported(String, String)
     case notListed(String)
+    case invalidName
+    case nameTaken(String)
 
     var errorDescription: String? {
         switch self {
         case .unsupported(let app, let reason): return "\(app) cannot be copied. \(reason)"
         case .notListed(let path): return "The launcher was written but Twin cannot read it: \(path)"
+        case .invalidName: return "Use 1 to 250 characters, with no “/” or “:” and no period at the start."
+        case .nameTaken(let name): return "Your Applications folder already has an app named “\(name)”."
         }
     }
 }
 
-/// Makes, lists, opens, quits and deletes desktop copies, and opens and quits their normal apps.
+/// Makes, lists, renames, opens, quits and deletes desktop copies, and opens and quits their normal apps.
 /// Launchers in ~/Applications are the record.
 @MainActor
 final class DesktopCopies: NSObject {
@@ -176,23 +181,21 @@ final class DesktopCopies: NSObject {
     static let launcherFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
     static let dataRoot = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/Twin Clones")
-    /// The launcher reads this to skip starting the normal app first.
-    static let openAloneVariable = "TWIN_OPEN_ALONE"
     private static let lsregister =
         "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
-    /// Apps that keep their login outside their Chromium data folder. One entry per bundle id.
-    private static let extraEnvironment: [String: String] = [
+    /// Launcher lines for apps that keep account data outside their Chromium data folder. One entry per bundle id.
+    private static let accountSetup: [String: String] = [
         // ChatGPT desktop: honours --user-data-dir only with this override; its login lives in CODEX_HOME.
         "com.openai.codex": #"export CODEX_ELECTRON_USER_DATA_PATH="$DATA/app" CODEX_HOME="$DATA/home""#,
+        "com.anthropic.claudefordesktop": AccountFolders.claudeCode,
     ]
 
     private(set) var copies: [DesktopCopy] = []
-    /// The normal apps of the copies, one each, by name.
+    /// The normal apps of the copies, one each, in the user's order.
     private(set) var originals: [OriginalApp] = []
     private var runningPIDs: [String: pid_t] = [:]  // DesktopCopy.id → its main process
     private var originalPIDs: [String: pid_t] = [:]  // OriginalApp.id → its normal process
-    private var timer: Timer?
 
     private override init() {
         super.init()
@@ -202,20 +205,13 @@ final class DesktopCopies: NSObject {
     func copy(_ id: String) -> DesktopCopy? { copies.first { $0.id == id } }
     func original(_ id: String) -> OriginalApp? { originals.first { $0.id == id } }
     func copies(of app: OriginalApp) -> [DesktopCopy] { copies.filter { $0.originalApp == app } }
-    func isRunning(_ copy: DesktopCopy) -> Bool { runningPIDs[copy.id] != nil }
-    func isRunning(_ app: OriginalApp) -> Bool { originalPIDs[app.id] != nil }
-    func isOriginalRunning(_ copy: DesktopCopy) -> Bool { isRunning(copy.originalApp) }
+    func pid(of copy: DesktopCopy) -> pid_t? { runningPIDs[copy.id] }
+    func pid(of app: OriginalApp) -> pid_t? { originalPIDs[app.id] }
+    func isRunning(_ copy: DesktopCopy) -> Bool { pid(of: copy) != nil }
+    func isRunning(_ app: OriginalApp) -> Bool { pid(of: app) != nil }
 
-    /// Rescans launchers and running processes every few seconds while Twin runs.
-    func startWatching() {
-        timer = Timer.scheduledTimer(timeInterval: 3, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
-    }
-
-    @objc private func tick() { refresh() }
-
-    func refresh(notify: Bool = true) {
+    func refresh(notify: Bool = true, processes: [ProcessList.Item] = ProcessList.snapshot()) {
         let found = Self.scanLaunchers()
-        let processes = ProcessList.snapshot()
         var pids: [String: pid_t] = [:]
         for copy in found {
             // The main process: the original executable with this copy's folder in its arguments or
@@ -235,7 +231,7 @@ final class DesktopCopies: NSObject {
             }
             if let normal { originalPIDs[app.id] = normal.pid }
         }
-        guard found != copies || pids != runningPIDs || originalPIDs != self.originalPIDs else { return }
+        guard found != copies || apps != originals || pids != runningPIDs || originalPIDs != self.originalPIDs else { return }
         copies = found
         originals = apps
         runningPIDs = pids
@@ -243,26 +239,28 @@ final class DesktopCopies: NSObject {
         if notify { NotificationCenter.default.post(name: .desktopCopiesDidChange, object: nil) }
     }
 
-    /// Writes ~/Applications/<App> <n>.app. Making the same copy again keeps its data and login.
+    /// Writes ~/Applications/<App> <n>.app. Making the same copy again keeps its data, login and name.
     @discardableResult
     func make(from app: InstalledApp, number: Int? = nil) throws -> DesktopCopy {
         guard let method = app.method else { throw CopyError.unsupported(app.name, app.unsupportedReason) }
         let number = number ?? nextNumber(for: app)
-        let name = "\(app.name) \(number)"
-        let launcher = Self.launcherFolder.appendingPathComponent("\(name).app")
-        let data = Self.dataRoot.appendingPathComponent(name)
+        let firstName = "\(app.name) \(number)"
+        let data = Self.dataRoot.appendingPathComponent(firstName)
+        let existing = Self.scanLaunchers().first { $0.dataFolder.path == data.path }
+        let name = existing?.name ?? firstName
+        let launcher = Self.launcher(named: name)
         let contents = launcher.appendingPathComponent("Contents")
         let fileManager = FileManager.default
 
-        if fileManager.fileExists(atPath: launcher.path) { try fileManager.removeItem(at: launcher) }
+        if let existing {
+            try fileManager.removeItem(at: existing.launcher)
+        } else if fileManager.fileExists(atPath: launcher.path) {
+            throw CopyError.nameTaken(name)
+        }
         try fileManager.createDirectory(at: contents.appendingPathComponent("MacOS"), withIntermediateDirectories: true)
-        let script = contents.appendingPathComponent("MacOS/launch")
-        try Self.launchScript(app: app, method: method, dataFolder: data).write(to: script, atomically: true, encoding: .utf8)
-        try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try Self.writeScript(Self.launchScript(app: app, method: method, dataFolder: data), to: launcher)
 
         let info: [String: Any] = [
-            "CFBundleName": name,
-            "CFBundleDisplayName": name,
             "CFBundleIdentifier": "\(Self.bundlePrefix)\(app.bundleID).\(number)",
             "CFBundleExecutable": "launch",
             "CFBundlePackageType": "APPL",
@@ -272,37 +270,75 @@ final class DesktopCopies: NSObject {
             DesktopCopy.InfoKey.dataFolder: data.path,
             DesktopCopy.InfoKey.method: method.rawValue,
         ]
-        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
-            .write(to: contents.appendingPathComponent("Info.plist"))
+        try Self.writeInfo(info, name: name, to: launcher)
         NSWorkspace.shared.setIcon(app.icon, forFile: launcher.path, options: [])
         Self.run(Self.lsregister, "-f", launcher.path)
+        return try listed(data.path, launcher: launcher)
+    }
 
+    /// Gives the launcher a new name. The data folder and the bundle id stay the same, so the copy keeps
+    /// its login, can run during the rename, and other apps that point to it still find it.
+    @discardableResult
+    func rename(_ copy: DesktopCopy, to newName: String) throws -> DesktopCopy {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name != copy.name else { return copy }
+        guard Self.isValidName(name) else { throw CopyError.invalidName }
+        let launcher = Self.launcher(named: name)
+        let fileManager = FileManager.default
+        // A change of case only finds the copy's own launcher on a disk that ignores case.
+        let changesCaseOnly = name.caseInsensitiveCompare(copy.name) == .orderedSame
+        guard changesCaseOnly || !fileManager.fileExists(atPath: launcher.path) else { throw CopyError.nameTaken(name) }
+
+        let infoFile = copy.launcher.appendingPathComponent("Contents/Info.plist")
+        guard let info = NSDictionary(contentsOf: infoFile) as? [String: Any] else {
+            throw CopyError.notListed(copy.launcher.path)
+        }
+        try fileManager.moveItem(at: copy.launcher, to: launcher)
+        try Self.writeInfo(info, name: name, to: launcher)
+        Self.run(Self.lsregister, "-u", copy.launcher.path)
+        Self.run(Self.lsregister, "-f", launcher.path)
+        return try listed(copy.id, launcher: launcher)
+    }
+
+    /// Gives copies made by an older Twin the current launcher script. A running copy uses it from its next start.
+    /// Returns the copies whose script changed.
+    @discardableResult
+    func updateLaunchers() throws -> [DesktopCopy] {
+        try copies.filter { copy in
+            guard let app = InstalledApp(url: copy.original) else { return false }  // the app is not installed now
+            let script = Self.launchScript(app: app, method: copy.method, dataFolder: copy.dataFolder)
+            guard script != (try? String(contentsOf: Self.script(in: copy.launcher), encoding: .utf8)) else { return false }
+            try Self.writeScript(script, to: copy.launcher)
+            return true
+        }
+    }
+
+    /// Rescans, then returns the copy whose launcher was just written.
+    private func listed(_ id: String, launcher: URL) throws -> DesktopCopy {
         refresh()
-        guard let copy = copy(launcher.path) else { throw CopyError.notListed(launcher.path) }
+        guard let copy = copy(id) else { throw CopyError.notListed(launcher.path) }
         return copy
     }
 
-    /// Opens the copy, or brings it to the front when it runs. `alone` skips starting the normal app first.
-    func open(_ copy: DesktopCopy, alone: Bool) async throws {
-        if let pid = runningPIDs[copy.id] { return Self.activate(pid) }
-        let configuration = NSWorkspace.OpenConfiguration()
-        if alone {
-            configuration.environment = ProcessInfo.processInfo.environment.merging([Self.openAloneVariable: "1"]) { $1 }
-        }
-        try await launch(copy.launcher, configuration)
+    /// Opens the copy, or brings it to the front when it runs. The normal app does not start.
+    func open(_ copy: DesktopCopy) async throws {
+        refresh()  // the last scan can be old; a second process must not start on the same data folder
+        if let pid = runningPIDs[copy.id] { return Self.bringForward(pid) }
+        try await launch(copy.launcher, NSWorkspace.OpenConfiguration())
     }
 
     /// Opens the normal app, or brings it to the front when it runs. A copy runs the same app, so macOS
     /// would bring the copy forward on a plain open: Twin always starts a new instance of the normal app.
     func open(_ app: OriginalApp) async throws {
-        refresh()  // the last scan can be 3 seconds old; a second normal instance must not start
-        if let pid = originalPIDs[app.id] { return Self.activate(pid) }
+        refresh()  // a second normal instance must not start
+        if let pid = originalPIDs[app.id] { return Self.bringForward(pid) }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
         try await launch(app.url, configuration)
     }
 
     func quit(_ copy: DesktopCopy) {
+        refresh()
         guard let pid = runningPIDs[copy.id] else { return }
         Self.terminate(pid)
         refreshSoon()
@@ -310,6 +346,7 @@ final class DesktopCopies: NSObject {
 
     /// Quits only the normal app. Its copies keep running.
     func quit(_ app: OriginalApp) {
+        refresh()
         guard let pid = originalPIDs[app.id] else { return }
         Self.terminate(pid)
         refreshSoon()
@@ -320,16 +357,34 @@ final class DesktopCopies: NSObject {
         _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
     }
 
-    private static func activate(_ pid: pid_t) {
+    private static func bringForward(_ pid: pid_t) {
         NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateIgnoringOtherApps])
+        // The user can close an app's last window while the app keeps running. A window on another desktop
+        // (Space) needs a moment to come into view.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            if !AppWindow.isOnScreen(pid: pid) { AppWindow.requestWindow(pid: pid) }
+        }
     }
 
     private static func terminate(_ pid: pid_t) {
         if NSRunningApplication(processIdentifier: pid)?.terminate() != true { kill(pid, SIGTERM) }
     }
 
+    /// Moves a copy before another copy of the same app, or to the end of them.
+    func move(_ copy: DesktopCopy, before next: DesktopCopy?) {
+        ListOrder.save(copies(of: copy.originalApp).map(\.id).moving(copy.id, before: next?.id))
+        refresh()
+    }
+
+    /// Moves a normal app, with its copies, before another app, or to the end.
+    func move(_ app: OriginalApp, before next: OriginalApp?) {
+        ListOrder.save(originals.map(\.id).moving(app.id, before: next?.id))
+        refresh()
+    }
+
     /// Quits the copy, then moves its launcher and its data (with its login) to the Trash.
     func delete(_ copy: DesktopCopy) throws {
+        refresh()
         if let pid = runningPIDs[copy.id] {
             kill(pid, SIGTERM)
             for _ in 0..<30 where kill(pid, 0) == 0 { Thread.sleep(forTimeInterval: 0.1) }
@@ -351,32 +406,57 @@ final class DesktopCopies: NSObject {
         let fileManager = FileManager.default
         return (2...).first { number in
             let name = "\(app.name) \(number)"
-            return !fileManager.fileExists(atPath: Self.launcherFolder.appendingPathComponent("\(name).app").path)
+            return !fileManager.fileExists(atPath: Self.launcher(named: name).path)
                 && !fileManager.fileExists(atPath: Self.dataRoot.appendingPathComponent(name).path)
         }!
     }
 
+    private static func launcher(named name: String) -> URL {
+        launcherFolder.appendingPathComponent("\(name).app")
+    }
+
+    /// True when the name can be a file name in Finder ("<name>.app", at most 255 bytes).
+    private static func isValidName(_ name: String) -> Bool {
+        !name.isEmpty && !name.hasPrefix(".") && !name.contains("/") && !name.contains(":")
+            && "\(name).app".utf8.count <= 255
+    }
+
+    private static func writeInfo(_ info: [String: Any], name: String, to launcher: URL) throws {
+        let named = info.merging(["CFBundleName": name, "CFBundleDisplayName": name]) { $1 }
+        try PropertyListSerialization.data(fromPropertyList: named, format: .xml, options: 0)
+            .write(to: launcher.appendingPathComponent("Contents/Info.plist"), options: .atomic)
+    }
+
     private static func originals(of copies: [DesktopCopy]) -> [OriginalApp] {
         var seen: Set<String> = []
-        return copies.map(\.originalApp)
-            .filter { seen.insert($0.id).inserted }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let apps = copies.map(\.originalApp).filter { seen.insert($0.id).inserted }
+        return ListOrder.sorted(apps, id: \.id, name: \.name)
     }
 
     private static func scanLaunchers() -> [DesktopCopy] {
         let items = (try? FileManager.default.contentsOfDirectory(atPath: launcherFolder.path)) ?? []
-        return items.filter { $0.hasSuffix(".app") }
+        let copies = items.filter { $0.hasSuffix(".app") }
             .compactMap { DesktopCopy(launcher: launcherFolder.appendingPathComponent($0)) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return ListOrder.sorted(copies, id: \.id, name: \.name)
     }
 
     // MARK: Launcher script
+
+    private static func script(in launcher: URL) -> URL {
+        launcher.appendingPathComponent("Contents/MacOS/launch")
+    }
+
+    private static func writeScript(_ text: String, to launcher: URL) throws {
+        let file = script(in: launcher)
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+    }
 
     private static func launchScript(app: InstalledApp, method: CopyMethod, dataFolder: URL) -> String {
         let start: String
         switch method {
         case .chromiumProfile:
-            start = (extraEnvironment[app.bundleID].map { $0 + "\n" } ?? "") + #"exec "$EXECUTABLE" --user-data-dir="$DATA/app""#
+            start = (accountSetup[app.bundleID].map { $0 + "\n" } ?? "") + #"exec "$EXECUTABLE" --user-data-dir="$DATA/app""#
         case .firefoxProfile:
             start = #"exec "$EXECUTABLE" -no-remote -profile "$DATA/app""#
         case .separateHome:
@@ -390,35 +470,13 @@ final class DesktopCopies: NSObject {
         return """
         #!/bin/sh
         # Made by Twin: runs \(app.name) as a separate copy with its own data.
-        ORIGINAL=\(shellQuoted(app.url.path))
-        EXECUTABLE=\(shellQuoted(app.executable.path))
-        DATA=\(shellQuoted(dataFolder.path))
-        COPIES=\(shellQuoted(dataRoot.path))
+        EXECUTABLE=\(app.executable.path.shellQuoted)
+        DATA=\(dataFolder.path.shellQuoted)
         mkdir -p "$DATA/app"
-
-        # Both copies register as the same app. Start the normal app first, or its Dock icon brings
-        # this copy to the front. Twin's "Open Alone" (\(openAloneVariable)) or holding Option skips this.
-        # Normal app: the executable, with no Twin copy folder in its arguments or environment.
-        original_running() {
-          ps -axwwE -o command= | awk -v exe="$EXECUTABLE" -v copies="$COPIES" '
-            index($0, exe) == 1 && (length($0) == length(exe) || substr($0, length(exe) + 1, 1) == " ") && !index($0, copies) { found = 1 }
-            END { exit !found }'
-        }
-        option_down() {
-          [ "$(osascript -l JavaScript -e 'ObjC.import("AppKit"); ($.NSEvent.modifierFlags & 524288) ? 1 : 0' 2>/dev/null)" = 1 ]
-        }
-        if [ -z "${\(openAloneVariable):-}" ] && ! original_running && ! option_down; then
-          open -g -a "$ORIGINAL"
-          for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do original_running && break; sleep 0.5; done
-        fi
 
         \(start)
 
         """
-    }
-
-    private static func shellQuoted(_ text: String) -> String {
-        "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     private static func run(_ tool: String, _ arguments: String...) {
@@ -436,7 +494,9 @@ final class DesktopCopies: NSObject {
 
 /// Command lines of the user's running processes, each followed by its environment.
 enum ProcessList {
-    static func snapshot() -> [(pid: pid_t, command: String)] {
+    typealias Item = (pid: pid_t, command: String)
+
+    static func snapshot() -> [Item] {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
         process.arguments = ["-axwwE", "-o", "pid=,command="]  // E: environment after the arguments

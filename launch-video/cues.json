@@ -1,0 +1,15 @@
+{
+  "fps": 60,
+  "seconds": 33,
+  "beat": 0.5,
+  "problem": { "start": 0, "app": 0.1, "login": 1, "swaps": [2, 2.5, 3, 3.25, 3.5, 3.625, 3.75, 3.875] },
+  "split": { "start": 4, "say": 4.15, "hit": 5, "gather": 6.25, "logo": 7 },
+  "menuBar": {
+    "start": 8, "land": 8.5, "openList": 9, "plus": 10.25, "pick": 10.75, "dialog": 11, "makeCopy": 12,
+    "listAgain": 12.25, "newRows": 12.5, "openCopy": 13.25, "windows": 13.5, "say": 14
+  },
+  "keys": { "start": 16, "presses": [[17, 2], [17.5, 3], [18, 4], [18.5, 1], [19, 3], [19.25, 4], [19.5, 1], [19.75, 2]] },
+  "terminal": { "start": 20, "type": 20.15, "twin": 21, "rolls": [[21.75, "codex"], [22.25, "gh"], [22.75, "aws"]], "any": 23 },
+  "apart": { "start": 24, "login": 25, "data": 26, "gather": 27.25 },
+  "end": { "start": 28, "name": 28.25, "line": 29 }
+}

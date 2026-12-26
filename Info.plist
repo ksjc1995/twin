@@ -10,6 +10,8 @@
 	<string>local.twin.app</string>
 	<key>CFBundleExecutable</key>
 	<string>Twin</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -18,12 +20,16 @@
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Web apps such as ChatGPT use the microphone for voice chat.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Twin asks an app to show its window again after you closed it.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Web apps can use the camera when you allow it.</string>
 </dict>
